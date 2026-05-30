@@ -1,38 +1,187 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { setTimeout as wait } from 'node:timers/promises';
-import http from 'node:http';
+/**
+ * Idempotency Tests
+ * Run with: node --test
+ */
 
-test('idempotency returns same resource for same key', async () => {
-  const proc = spawn('node', ['src/server.js'], { env: { ...process.env, API_KEY: 'k', PORT: '9091' } });
-  await wait(300);
+import { strict as assert } from "assert";
+import { test, before, after } from "node:test";
+import { randomUUID } from "crypto";
+import path from "path";
+import { fileURLToPath } from "url";
+import { unlinkSync, existsSync } from "fs";
 
-  const base = 'http://localhost:9091';
-  const idem = 'same-key';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const TEST_DB = path.join(__dirname, "..", "data", "test_idem.db");
 
-  const a = await postJson(`${base}/v1/signals`, {
-    headers: { 'x-api-key': 'k', 'Idempotency-Key': idem },
-    body: { userId: 'u1', type: 'note', payload: 'x' }
+process.env.DATABASE_URL = TEST_DB;
+process.env.API_KEY = "test-key";
+process.env.PORT = "8097";
+process.env.RATE_LIMIT_PER_MIN = "100"; // high limit so rate limit doesn't interfere
+process.env.DB_FAIL_RATE = "0";
+
+import Fastify from "fastify";
+const { getDb } = await import("../src/db.js");
+const { checkRateLimit } = await import("../src/rateLimit.js");
+const { createSignal, listSignals } = await import("../src/signals.js");
+
+async function buildApp() {
+  const app = Fastify({ logger: false });
+
+  app.addHook("onRequest", async (req, reply) => {
+    if (req.url === "/healthz") return;
+    const key = req.headers["x-api-key"];
+    if (!key || key !== process.env.API_KEY) {
+      return reply.code(401).send({ error: "Unauthorized" });
+    }
   });
-  const b = await postJson(`${base}/v1/signals`, {
-    headers: { 'x-api-key': 'k', 'Idempotency-Key': idem },
-    body: { userId: 'u1', type: 'note', payload: 'x' }
+
+  app.get("/healthz", async () => ({ status: "ok" }));
+
+  app.post("/v1/signals", async (req, reply) => {
+    const { userId, type, payload } = req.body ?? {};
+    if (!userId || !type || payload === undefined) {
+      return reply.code(400).send({ error: "Missing fields" });
+    }
+    const rl = checkRateLimit(userId);
+    if (!rl.allowed) return reply.code(429).send({ error: "Rate limit exceeded" });
+    const idempotencyKey = req.headers["idempotency-key"] || null;
+    const result = await createSignal({ userId, type, payload }, idempotencyKey);
+    return reply.code(result.created ? 201 : 200).send(result.signal);
   });
 
-  assert.equal(a.id, b.id);
-  assert.equal(a.idempotencyKey, b.idempotencyKey);
-  proc.kill();
+  app.get("/v1/signals", async (req, reply) => {
+    const { userId, limit } = req.query ?? {};
+    if (!userId) return reply.code(400).send({ error: "userId required" });
+    const signals = await listSignals(userId, parseInt(limit || "20", 10));
+    return reply.send({ signals, count: signals.length });
+  });
+
+  await app.ready();
+  return app;
+}
+
+let app;
+
+before(async () => {
+  if (existsSync(TEST_DB)) unlinkSync(TEST_DB);
+  getDb();
+  app = await buildApp();
 });
 
-async function postJson(url, { headers, body }){
-  return new Promise((resolve, reject) => {
-    const data = JSON.stringify(body);
-    const req = http.request(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers } }, (res) => {
-      let chunks=''; res.on('data', d => chunks+=d);
-      res.on('end', () => resolve(JSON.parse(chunks||'{}')));
-    });
-    req.on('error', reject);
-    req.write(data); req.end();
+after(async () => {
+  await app.close();
+  try { unlinkSync(TEST_DB); } catch (_) {}
+  try { unlinkSync(TEST_DB + "-wal"); } catch (_) {}
+  try { unlinkSync(TEST_DB + "-shm"); } catch (_) {}
+});
+
+// ─── Tests ───────────────────────────────────────────────────────────────────
+
+test("Same idempotency key returns same signal (201 then 200)", async () => {
+  const userId = "user_" + randomUUID().slice(0, 8);
+  const key = randomUUID();
+
+  const r1 = await app.inject({
+    method: "POST",
+    url: "/v1/signals",
+    headers: { "x-api-key": "test-key", "idempotency-key": key },
+    payload: { userId, type: "pageview", payload: "/home" },
   });
-}
+  const r2 = await app.inject({
+    method: "POST",
+    url: "/v1/signals",
+    headers: { "x-api-key": "test-key", "idempotency-key": key },
+    payload: { userId, type: "pageview", payload: "/home" },
+  });
+
+  assert.equal(r1.statusCode, 201);
+  assert.equal(r2.statusCode, 200);
+  assert.equal(JSON.parse(r1.payload).id, JSON.parse(r2.payload).id);
+});
+
+test("Concurrent requests with same idempotency key produce exactly one record", async () => {
+  const userId = "user_" + randomUUID().slice(0, 8);
+  const key = randomUUID();
+
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () =>
+      app.inject({
+        method: "POST",
+        url: "/v1/signals",
+        headers: { "x-api-key": "test-key", "idempotency-key": key },
+        payload: { userId, type: "burst", payload: "concurrent" },
+      })
+    )
+  );
+
+  const ids = results.map((r) => JSON.parse(r.payload).id);
+  assert.equal(new Set(ids).size, 1, "All concurrent requests must return the same signal id");
+});
+
+test("Different idempotency keys create distinct signals", async () => {
+  const userId = "user_" + randomUUID().slice(0, 8);
+
+  const r1 = await app.inject({
+    method: "POST",
+    url: "/v1/signals",
+    headers: { "x-api-key": "test-key", "idempotency-key": randomUUID() },
+    payload: { userId, type: "click", payload: "btn" },
+  });
+  const r2 = await app.inject({
+    method: "POST",
+    url: "/v1/signals",
+    headers: { "x-api-key": "test-key", "idempotency-key": randomUUID() },
+    payload: { userId, type: "click", payload: "btn" },
+  });
+
+  assert.notEqual(JSON.parse(r1.payload).id, JSON.parse(r2.payload).id);
+});
+
+test("No idempotency key always creates a new signal", async () => {
+  const userId = "user_" + randomUUID().slice(0, 8);
+
+  const r1 = await app.inject({
+    method: "POST",
+    url: "/v1/signals",
+    headers: { "x-api-key": "test-key" },
+    payload: { userId, type: "click", payload: "btn" },
+  });
+  const r2 = await app.inject({
+    method: "POST",
+    url: "/v1/signals",
+    headers: { "x-api-key": "test-key" },
+    payload: { userId, type: "click", payload: "btn" },
+  });
+
+  assert.equal(r1.statusCode, 201);
+  assert.equal(r2.statusCode, 201);
+  assert.notEqual(JSON.parse(r1.payload).id, JSON.parse(r2.payload).id);
+});
+
+test("Idempotent signal is retrievable via GET", async () => {
+  const userId = "user_" + randomUUID().slice(0, 8);
+  const key = randomUUID();
+
+  await app.inject({
+    method: "POST",
+    url: "/v1/signals",
+    headers: { "x-api-key": "test-key", "idempotency-key": key },
+    payload: { userId, type: "login", payload: "session_abc" },
+  });
+  // Replay
+  await app.inject({
+    method: "POST",
+    url: "/v1/signals",
+    headers: { "x-api-key": "test-key", "idempotency-key": key },
+    payload: { userId, type: "login", payload: "session_abc" },
+  });
+
+  const list = await app.inject({
+    method: "GET",
+    url: `/v1/signals?userId=${userId}`,
+    headers: { "x-api-key": "test-key" },
+  });
+
+  const body = JSON.parse(list.payload);
+  assert.equal(body.count, 1, "Replayed idempotent request must not create a duplicate");
+});
