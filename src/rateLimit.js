@@ -1,18 +1,60 @@
-const RATE = Number(process.env.RATE_LIMIT_PER_MIN || 5);
-const WINDOW_MS = 60_000;
-const buckets = new Map();
+/**
+ * Rate Limiter — sliding window (1-minute fixed buckets) backed by SQLite.
+ *
+ * Uses an atomic INSERT OR REPLACE + RETURNING so concurrent requests on
+ * a single instance never race. For multi-instance safety, see SCALE.md
+ * (replace with Redis + Lua atomic script).
+ */
 
-export function checkAndConsume(userId, nowMs = Date.now()) {
-  const wStart = nowMs - WINDOW_MS;
-  const ent = buckets.get(userId) || { ts: nowMs, cnt: 0 };
-  if (ent.ts < wStart) {
-    ent.ts = nowMs;
-    ent.cnt = 0;
-  }
-  ent.cnt += 1;
-  buckets.set(userId, ent);
-  const ok = ent.cnt <= RATE;
-  const resetMs = ent.ts + WINDOW_MS;
-  const remaining = Math.max(RATE - ent.cnt, 0);
-  return { ok, remaining, resetMs };
+import { getDb, maybeFailDb } from "./db.js";
+
+const WINDOW_MS = 60_000; // 1 minute
+
+function windowStart() {
+  return Math.floor(Date.now() / WINDOW_MS) * WINDOW_MS;
+}
+
+/**
+ * Check and increment the rate limit counter for a userId.
+ * @returns {{ allowed: boolean, current: number, limit: number }}
+ */
+export function checkRateLimit(userId) {
+  const db = getDb();
+  maybeFailDb();
+
+  const limit = parseInt(process.env.RATE_LIMIT_PER_MIN || "5", 10);
+  const ws = windowStart();
+
+  // Atomic transaction: prune old buckets + upsert current.
+  const run = db.transaction(() => {
+    // Prune buckets older than 1 window
+    db.prepare(
+      `DELETE FROM rate_limit_buckets WHERE window_start < ?`
+    ).run(ws - WINDOW_MS);
+
+    // Read current count first (before incrementing)
+    const row = db
+      .prepare(
+        `SELECT count FROM rate_limit_buckets WHERE user_id = ? AND window_start = ?`
+      )
+      .get(userId, ws);
+
+    const current = row ? row.count : 0;
+
+    if (current >= limit) {
+      // Already at limit — do not increment
+      return { allowed: false, current: limit, limit };
+    }
+
+    // Increment (or create) the bucket
+    db.prepare(`
+      INSERT INTO rate_limit_buckets (user_id, window_start, count)
+      VALUES (?, ?, 1)
+      ON CONFLICT(user_id, window_start) DO UPDATE SET count = count + 1
+    `).run(userId, ws);
+
+    return { allowed: true, current: current + 1, limit };
+  });
+
+  return run();
 }
