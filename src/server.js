@@ -11,12 +11,17 @@ const app = Fastify({ logger: { level: 'info' } });
 app.addHook('onRequest', async (req, reply) => {
   if (req.url === '/healthz') return;
   const key = req.headers['x-api-key'];
-  if (!key || key !== API_KEY) {
-    reply.code(401).send({ error: 'unauthorized' });
-  }
+ if (!key || key !== API_KEY) {
+  return reply.code(401).send({
+    error: 'unauthorized'
+  });
+}
 });
 
-app.get('/healthz', async () => ({ ok: true }));
+app.get('/healthz', async () => ({
+  ok: true,
+  uptime: process.uptime()
+}));
 app.post('/v1/signals', postSignal);
 app.get('/v1/signals', getSignals);
 

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node src/server.js",
+    "start": "node src/server.js",
     "test": "node --test",
     "bench": "npx autocannon -c 20 -d 10 -p 3 http://localhost:8080/healthz",
     "fmt": "npx prettier -w ."
@@ -15,7 +16,7 @@
     "fastify": "^4.28.1"
   },
   "devDependencies": {
-    "prettier": "^3.3.3",
-    "autocannon": "^7.14.0"
+    "autocannon": "^7.14.0",
+    "prettier": "^3.3.3"
   }
 }
