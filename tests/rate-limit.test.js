@@ -23,6 +23,26 @@ test('rate limit: allow 5 per minute, 6th is 429', async () => {
   proc.kill();
 });
 
+test('rate limit: concurrent burst respects limit', async () => {
+  const proc = spawn('node', ['src/server.js'], { env: { ...process.env, API_KEY: 'k', PORT: '9094', RATE_LIMIT_PER_MIN: '5' } });
+  await wait(300);
+
+  const base = 'http://localhost:9094';
+  const statuses = await Promise.all(
+    Array.from({ length: 10 }, (_, i) =>
+      postStatus(`${base}/v1/signals`, {
+        headers: { 'x-api-key': 'k' },
+        body: { userId: 'u_burst', type: 'note', payload: String(i) }
+      })
+    )
+  );
+
+  const counts = statuses.reduce((acc, c) => (acc[c] = (acc[c] || 0) + 1, acc), {});
+  assert.ok((counts[200] || 0) <= 5, `Expected at most 5 successes, got ${counts[200]}`);
+  assert.ok((counts[429] || 0) >= 5, `Expected at least 5 rate-limited, got ${counts[429]}`);
+  proc.kill();
+});
+
 async function postStatus(url, { headers, body }){
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body);

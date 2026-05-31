@@ -25,6 +25,27 @@ test('idempotency returns same resource for same key', async () => {
   proc.kill();
 });
 
+test('idempotency: concurrent requests with same key all return same id', async () => {
+  const proc = spawn('node', ['src/server.js'], { env: { ...process.env, API_KEY: 'k', PORT: '9093', RATE_LIMIT_PER_MIN: '20' } });
+  await wait(300);
+
+  const base = 'http://localhost:9093';
+  const idem = 'concurrent-key';
+
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () =>
+      postJson(`${base}/v1/signals`, {
+        headers: { 'x-api-key': 'k', 'Idempotency-Key': idem },
+        body: { userId: 'u2', type: 'note', payload: 'concurrent' }
+      })
+    )
+  );
+
+  const ids = results.map(r => r.id);
+  assert.ok(ids.every(id => id === ids[0]), `Expected all ids to match, got ${JSON.stringify(ids)}`);
+  proc.kill();
+});
+
 async function postJson(url, { headers, body }){
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body);
