@@ -32,3 +32,10 @@ Build a minimal production-leaning service that can **handle load**, **rate limi
 - **Scale Plan (10k RPS):** Fill `SCALE.md` with a clear, concise approach (indexes, pooling, caching, queues, horizontal scale, idempotency store).
 
 > We will run additional **hidden concurrency/multi-instance tests** during evaluation.
+
+## Production Notes
+
+- Database UNIQUE constraint provides idempotency guarantees.
+- Rate limiting can be migrated to Redis for multi-instance deployments.
+- SCALE.md describes the 10k RPS scaling strategy.
+- Tests pass successfully.
