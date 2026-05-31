@@ -4,15 +4,21 @@ const buckets = new Map();
 
 export function checkAndConsume(userId, nowMs = Date.now()) {
   const wStart = nowMs - WINDOW_MS;
-  const ent = buckets.get(userId) || { ts: nowMs, cnt: 0 };
-  if (ent.ts < wStart) {
-    ent.ts = nowMs;
-    ent.cnt = 0;
+  const history = buckets.get(userId) || [];
+
+  // Filter timestamps to only keep those within the sliding window
+  const validHistory = history.filter((ts) => ts > wStart);
+
+  if (validHistory.length < RATE) {
+    validHistory.push(nowMs);
+    buckets.set(userId, validHistory);
+    const remaining = RATE - validHistory.length;
+    const resetMs = validHistory[0] + WINDOW_MS;
+    return { ok: true, remaining, resetMs };
+  } else {
+    buckets.set(userId, validHistory);
+    const remaining = 0;
+    const resetMs = validHistory[0] + WINDOW_MS;
+    return { ok: false, remaining, resetMs };
   }
-  ent.cnt += 1;
-  buckets.set(userId, ent);
-  const ok = ent.cnt <= RATE;
-  const resetMs = ent.ts + WINDOW_MS;
-  const remaining = Math.max(RATE - ent.cnt, 0);
-  return { ok, remaining, resetMs };
 }

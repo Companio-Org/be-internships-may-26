@@ -10,12 +10,12 @@
     "fmt": "npx prettier -w ."
   },
   "dependencies": {
-    "better-sqlite3": "^9.4.0",
+    "better-sqlite3": "^12.10.0",
     "dotenv": "^16.4.5",
-    "fastify": "^4.28.1"
+    "fastify": "^5.8.5"
   },
   "devDependencies": {
-    "prettier": "^3.3.3",
-    "autocannon": "^7.14.0"
+    "autocannon": "^2.0.1",
+    "prettier": "^3.3.3"
   }
 }
