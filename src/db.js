@@ -6,7 +6,6 @@ const dbPath = process.env.DATABASE_URL || './data/signals.db';
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 const db = new Database(dbPath);
 
-// schema
 db.exec(`
 CREATE TABLE IF NOT EXISTS signals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -17,6 +16,12 @@ CREATE TABLE IF NOT EXISTS signals (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_user_created ON signals(user_id, created_at);
+CREATE TABLE IF NOT EXISTS rate_limits (
+  user_id TEXT NOT NULL,
+  window_start INTEGER NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, window_start)
+);
 `);
 
 // failure simulation
@@ -27,6 +32,15 @@ function maybeFail() {
     err.code = 'SQLITE_BUSY';
     throw err;
   }
+}
+
+export function checkAndConsumeRate(userId, windowStart) {
+  const row = db.prepare(`
+    INSERT INTO rate_limits (user_id, window_start, count) VALUES (?, ?, 1)
+    ON CONFLICT(user_id, window_start) DO UPDATE SET count = count + 1
+    RETURNING count
+  `).get(userId, windowStart);
+  return row.count;
 }
 
 export function insertSignal(userId, type, payload, idemKey, nowMs) {
