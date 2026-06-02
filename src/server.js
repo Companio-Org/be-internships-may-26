@@ -20,6 +20,8 @@ app.get('/healthz', async () => ({ ok: true }));
 app.post('/v1/signals', postSignal);
 app.get('/v1/signals', getSignals);
 
+export { app };
+
 app.listen({ host: '0.0.0.0', port: PORT }).catch((e) => {
   app.log.error(e);
   process.exit(1);
