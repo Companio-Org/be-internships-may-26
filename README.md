@@ -32,3 +32,110 @@ Build a minimal production-leaning service that can **handle load**, **rate limi
 - **Scale Plan (10k RPS):** Fill `SCALE.md` with a clear, concise approach (indexes, pooling, caching, queues, horizontal scale, idempotency store).
 
 > We will run additional **hidden concurrency/multi-instance tests** during evaluation.
+
+## Solution Summary
+
+### Implemented Features
+
+#### Rate Limiting
+
+* Implemented per-user rate limiting in `src/rateLimit.js`.
+* Default limit is controlled by `RATE_LIMIT_PER_MIN` (default: 5).
+* Returns HTTP `429` when the limit is exceeded.
+
+#### Idempotency
+
+* Implemented idempotency using the database-level unique constraint on `idempotency_key`.
+* Prevents duplicate signal creation even when the same request is retried.
+* Returns the existing resource when the same `Idempotency-Key` is used.
+
+#### Retry / Backoff
+
+* Added retry logic for transient database failures.
+* Uses exponential backoff with random jitter.
+* Handles simulated `SQLITE_BUSY` failures through retries before returning an error.
+
+#### Signal Retrieval
+
+* Implemented signal listing using:
+
+  * `GET /v1/signals?userId=<id>&limit=<n>`
+
+#### Health Check
+
+* Implemented:
+
+  * `GET /healthz`
+
+---
+
+## Running the Application
+
+### Install Dependencies
+
+```bash
+npm install
+```
+
+### Start Development Server
+
+```bash
+npm run dev
+```
+
+### Run Tests
+
+```bash
+npm test
+```
+
+---
+
+## Environment Variables
+
+```env
+API_KEY=change-me
+PORT=8080
+RATE_LIMIT_PER_MIN=5
+DB_FAIL_RATE=0
+DATABASE_URL=./data/signals.db
+```
+
+---
+
+## API Examples
+
+### Create Signal
+
+```http
+POST /v1/signals
+```
+
+Headers:
+
+```http
+X-API-Key: change-me
+Idempotency-Key: test-123
+```
+
+Body:
+
+```json
+{
+  "userId": "u1",
+  "type": "note",
+  "payload": "hello world"
+}
+```
+
+### Get Signals
+
+```http
+GET /v1/signals?userId=u1&limit=10
+```
+
+### Health Check
+
+```http
+GET /healthz
+```

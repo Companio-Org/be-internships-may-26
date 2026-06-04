@@ -1,3 +1,4 @@
+import 'dotenv/config'
 const RATE = Number(process.env.RATE_LIMIT_PER_MIN || 5);
 const WINDOW_MS = 60_000;
 const buckets = new Map();
