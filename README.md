@@ -1,34 +1,73 @@
-# Signals Challenge (Node.js + Fastify)
+# Signals Service
 
-Build a minimal production-leaning service that can **handle load**, **rate limit**, and **avoid duplicates** via idempotency.
+A Node.js + Fastify service that accepts signals from users with per-user rate limiting and idempotency support.
 
-## Endpoints (to keep)
-- `POST /v1/signals`
-  - body: `{ "userId": "string", "type": "string", "payload": "string" }`
-  - headers: `X-API-Key`, `Idempotency-Key` (optional)
-  - behaviors:
-    - **Rate limit** per `userId`: `RATE_LIMIT_PER_MIN` per minute (default 5).
-    - **Idempotency**: same `Idempotency-Key` should not create duplicates.
-- `GET /v1/signals?userId=...&limit=...`
-- `GET /healthz`
+## Setup
 
-## Your Tasks
-1. **Implement a robust rate limiter** in `src/rateLimit.js`.
-2. **Make idempotency safe across scale** in `src/signals.js`.
-3. **Handle DB failure** gracefully with retry/backoff.
-4. **Think for 10k RPS.** Add a `SCALE.md`.
-5. **Finish the tests** in `tests/*.test.js`.
+```bash
+npm install
+cp .env.example .env   # edit values as needed
+npm run dev             # starts server on port 8080
+```
 
-## Deliverables
-- Working service, passing tests, updated README, SCALE.md.
-- Optional deploy link.
----
+## Environment Variables
 
-## Extra Production Constraints (must pass)
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `API_KEY` | `change-me` | API key for authentication |
+| `PORT` | `8080` | Server port |
+| `DATABASE_URL` | `./data/signals.db` | SQLite database path |
+| `RATE_LIMIT_PER_MIN` | `5` | Max requests per user per minute |
+| `DB_FAIL_RATE` | `0` | Simulated DB failure rate (for testing) |
 
-- **Atomic Idempotency:** Survive concurrent requests and restarts. Avoid check-then-insert races; use a DB-level unique constraint or atomic upsert pattern. Return the same resource for identical `Idempotency-Key`.
-- **Concurrency-Safe Rate Limit:** Must behave correctly under burst and parallel calls. Naive in-memory counters that race will fail hidden checks. Explain how this becomes multi-instance safe.
-- **Transient DB Failures:** Implement retry/backoff (with jitter) or circuit breaker when DB errors occur (we simulate via `DB_FAIL_RATE`). No duplicates on retry.
-- **Scale Plan (10k RPS):** Fill `SCALE.md` with a clear, concise approach (indexes, pooling, caching, queues, horizontal scale, idempotency store).
+## Endpoints
 
-> We will run additional **hidden concurrency/multi-instance tests** during evaluation.
+### `POST /v1/signals`
+
+Creates a signal. Requires `X-API-Key` header. Optionally accepts `Idempotency-Key` header to prevent duplicates.
+
+```json
+{ "userId": "string", "type": "string", "payload": "string" }
+```
+
+- `201` — created
+- `200` — duplicate request (same idempotency key)
+- `400` — invalid body
+- `429` — rate limited
+- `503` — database error
+
+### `GET /v1/signals?userId=...&limit=...`
+
+Returns signals for a user. Limit defaults to 20 (max 100).
+
+### `GET /healthz`
+
+Health check (no auth required).
+
+## Features
+
+- **Rate limiting**: sliding window per user, configurable via env.
+- **Idempotency**: same `Idempotency-Key` always returns the same resource, even after restarts.
+- **Retry with backoff**: DB operations retry on temporary failures with increasing delays.
+
+## Tests
+
+```bash
+npm test
+```
+
+Covers rate limiting, idempotency (including concurrent requests and process restarts), retry logic, and input validation.
+
+## Project Structure
+
+```
+src/
+  server.js      – app setup, auth, routes
+  signals.js     – request handlers
+  db.js          – database operations, retry logic
+  rateLimit.js   – sliding window rate limiter
+tests/
+  rate-limit.test.js
+  retry.test.js
+  idempotency.test.js
+```
