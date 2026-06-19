@@ -1,0 +1,13 @@
+
+> signals-challenge-node@0.1.0 test
+> node --test
+
+TAP version 13
+# Subtest: idempotency returns same resource for same key
+ok 1 - idempotency returns same resource for same key
+  ---
+  duration_ms: 364.4785
+  type: 'test'
+  ...
+Terminate batch job (Y/N)? 
+^C
