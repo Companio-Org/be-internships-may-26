@@ -3,10 +3,11 @@ import fs from 'fs';
 import path from 'path';
 
 const dbPath = process.env.DATABASE_URL || './data/signals.db';
+
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+
 const db = new Database(dbPath);
 
-// schema
 db.exec(`
 CREATE TABLE IF NOT EXISTS signals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -16,12 +17,14 @@ CREATE TABLE IF NOT EXISTS signals (
   idempotency_key TEXT UNIQUE,
   created_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_user_created ON signals(user_id, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_user_created
+ON signals(user_id, created_at);
 `);
 
-// failure simulation
 function maybeFail() {
   const rate = Number(process.env.DB_FAIL_RATE || 0);
+
   if (rate > 0 && Math.random() < rate) {
     const err = new Error('simulated_db_failure');
     err.code = 'SQLITE_BUSY';
@@ -29,26 +32,84 @@ function maybeFail() {
   }
 }
 
-export function insertSignal(userId, type, payload, idemKey, nowMs) {
-  maybeFail();
-  const stmt = db.prepare(
-    'INSERT INTO signals (user_id, type, payload, idempotency_key, created_at) VALUES (?,?,?,?,?)'
-  );
-  return stmt.run(userId, type, String(payload), idemKey || null, nowMs);
+export async function retryOperation(fn, retries = 3) {
+  let lastError;
+
+  for (let i = 0; i < retries; i++) {
+    try {
+      return fn();
+    } catch (err) {
+      lastError = err;
+
+      await new Promise(resolve =>
+        setTimeout(resolve, 100 * Math.pow(2, i))
+      );
+    }
+  }
+
+  throw lastError;
 }
 
-export function getByIdemKey(idemKey) {
-  maybeFail();
-  const stmt = db.prepare(
-    'SELECT id, user_id as userId, type, payload, idempotency_key as idempotencyKey, created_at as createdAt FROM signals WHERE idempotency_key = ?'
-  );
-  return stmt.get(idemKey);
+export async function insertSignal(
+  userId,
+  type,
+  payload,
+  idemKey,
+  nowMs
+) {
+  return retryOperation(() => {
+    maybeFail();
+
+    const stmt = db.prepare(`
+      INSERT INTO signals
+      (user_id, type, payload, idempotency_key, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+
+    return stmt.run(
+      userId,
+      type,
+      String(payload),
+      idemKey || null,
+      nowMs
+    );
+  });
 }
 
-export function listSignals(userId, limit) {
-  maybeFail();
-  const stmt = db.prepare(
-    'SELECT id, user_id as userId, type, payload, idempotency_key as idempotencyKey, created_at as createdAt FROM signals WHERE user_id = ? ORDER BY created_at DESC LIMIT ?'
-  );
-  return stmt.all(userId, limit);
+export async function getByIdemKey(idemKey) {
+  return retryOperation(() => {
+    maybeFail();
+
+    return db.prepare(`
+      SELECT
+        id,
+        user_id as userId,
+        type,
+        payload,
+        idempotency_key as idempotencyKey,
+        created_at as createdAt
+      FROM signals
+      WHERE idempotency_key = ?
+    `).get(idemKey);
+  });
+}
+
+export async function listSignals(userId, limit) {
+  return retryOperation(() => {
+    maybeFail();
+
+    return db.prepare(`
+      SELECT
+        id,
+        user_id as userId,
+        type,
+        payload,
+        idempotency_key as idempotencyKey,
+        created_at as createdAt
+      FROM signals
+      WHERE user_id = ?
+      ORDER BY created_at DESC
+      LIMIT ?
+    `).all(userId, limit);
+  });
 }
