@@ -1,7 +1,34 @@
-import { insertSignal, getByIdemKey, listSignals } from './db.js';
+import { insertSignal, getByIdemKey, getSignalById, listSignals } from './db.js';
 import { checkAndConsume } from './rateLimit.js';
 
 function nowMs(){ return Date.now(); }
+
+async function withRetry(fn, retries = 3) {
+  let lastErr;
+
+  for (let i = 0; i < retries; i++) {
+    try {
+      return fn();
+    } catch (err) {
+      lastErr = err;
+
+      if (
+        err.code !== 'SQLITE_BUSY' &&
+        err.message !== 'simulated_db_failure'
+      ) {
+        throw err;
+      }
+
+      const delay =
+        50 * (2 ** i) +
+        Math.floor(Math.random() * 50);
+
+      await new Promise(r => setTimeout(r, delay));
+    }
+  }
+
+  throw lastErr;
+}
 
 export async function postSignal(req, reply) {
   const idem = req.headers['idempotency-key'] || null;
@@ -18,14 +45,38 @@ export async function postSignal(req, reply) {
     if (existing) return existing;
   }
 
-  try {
-    const t = nowMs();
-    const info = insertSignal(userId, type, payload, idem, t);
-    return { id: info.lastInsertRowid, userId, type, payload: String(payload), idempotencyKey: idem, createdAt: t };
-  } catch (e) {
-    req.log.error({ err: e, ctx: 'insertSignal' });
-    return reply.code(503).send({ error: 'db_unavailable' });
+ try {
+  const t = nowMs();
+
+  const info = await withRetry(() =>
+    insertSignal(userId, type, payload, idem, t)
+  );
+
+  return getSignalById(info.lastInsertRowid);
+
+} catch (e) {
+
+  if (
+    idem &&
+    (
+      e.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+      String(e.message).includes('UNIQUE')
+    )
+  ) {
+    const existing = await withRetry(() =>
+      getByIdemKey(idem)
+    );
+
+    if (existing) {
+      return existing;
+    }
   }
+
+  req.log.error({ err: e, ctx: 'insertSignal' });
+
+  return reply.code(503).send({
+    error: 'db_unavailable'
+  });
 }
 
 export async function getSignals(req, reply) {
