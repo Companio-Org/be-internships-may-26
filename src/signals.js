@@ -9,18 +9,18 @@ export async function postSignal(req, reply) {
   if (!userId || !type || typeof payload === 'undefined') {
     return reply.code(400).send({ error: 'invalid_body' });
   }
-
-  const { ok, remaining, resetMs } = checkAndConsume(userId, nowMs());
+  const { ok, remaining, resetMs } = await checkAndConsume(userId, nowMs());
   if (!ok) return reply.code(429).send({ error: 'rate_limited', remaining, resetMs });
-
-  if (idem) {
-    const existing = getByIdemKey(idem);
-    if (existing) return existing;
-  }
 
   try {
     const t = nowMs();
-    const info = insertSignal(userId, type, payload, idem, t);
+    const info = await insertSignal(userId, type, payload, idem, t);
+
+    if (idem && info.changes === 0) {
+      const existing = await getByIdemKey(idem);
+      if (existing) return existing;
+    }
+
     return { id: info.lastInsertRowid, userId, type, payload: String(payload), idempotencyKey: idem, createdAt: t };
   } catch (e) {
     req.log.error({ err: e, ctx: 'insertSignal' });
@@ -33,7 +33,7 @@ export async function getSignals(req, reply) {
   if (!userId) return reply.code(400).send({ error: 'missing_userId' });
   const lim = Math.min(Number(limit) || 20, 100);
   try {
-    const rows = listSignals(userId, lim);
+    const rows = await listSignals(userId, lim);
     return { items: rows };
   } catch (e) {
     req.log.error({ err: e, ctx: 'listSignals' });
