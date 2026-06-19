@@ -34,9 +34,11 @@ export async function postSignal(req, reply) {
   if (!ok) return reply.code(429).send({ error: 'rate_limited', remaining, resetMs });
 
   if (idem) {
-    const existing = getByIdemKey(idem);
-    if (existing) return existing;
+  const existing = await retry(() => getByIdemKey(idem));
+  if (existing) {
+    return reply.code(200).send(existing);
   }
+}
 
   try {
     const t = nowMs();
