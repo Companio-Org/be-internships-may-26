@@ -10,6 +10,8 @@
     "fmt": "npx prettier -w ."
   },
   "dependencies": {
+    "@fastify/swagger": "^8.14.0",
+    "@fastify/swagger-ui": "^3.0.0",
     "better-sqlite3": "^9.4.0",
     "dotenv": "^16.4.5",
     "fastify": "^4.28.1"
