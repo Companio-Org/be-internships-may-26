@@ -52,3 +52,12 @@ export function listSignals(userId, limit) {
   );
   return stmt.all(userId, limit);
 }
+
+export function getSignalById(id) {
+  maybeFail();
+
+  const stmt = db.prepare(
+    `SELECT id, user_id as userId, type, payload, idempotency_key as idempotencyKey, created_at as createdAt FROM signals WHERE id = ?`
+  );
+  return stmt.get(id);
+}
