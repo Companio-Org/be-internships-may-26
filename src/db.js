@@ -1,54 +1,53 @@
-import Database from 'better-sqlite3';
-import fs from 'fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 
-const dbPath = process.env.DATABASE_URL || './data/signals.db';
-fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-const db = new Database(dbPath);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const dbPath = path.join(__dirname, '../data/signals.db.json');
 
-// schema
-db.exec(`
-CREATE TABLE IF NOT EXISTS signals (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id TEXT NOT NULL,
-  type TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  idempotency_key TEXT UNIQUE,
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_user_created ON signals(user_id, created_at);
-`);
+mkdirSync(path.join(__dirname, '../data'), { recursive: true });
 
-// failure simulation
-function maybeFail() {
-  const rate = Number(process.env.DB_FAIL_RATE || 0);
-  if (rate > 0 && Math.random() < rate) {
-    const err = new Error('simulated_db_failure');
-    err.code = 'SQLITE_BUSY';
-    throw err;
+let store = { signals: [], rateLimits: [], nextId: 1 };
+if (existsSync(dbPath)) {
+  try { store = JSON.parse(readFileSync(dbPath, 'utf8')); } catch {}
+}
+
+function save() {
+  writeFileSync(dbPath, JSON.stringify(store), 'utf8');
+}
+
+const db = {
+  findByIdempotencyKey(key) {
+    return store.signals.find(s => s.idempotencyKey === key) ?? null;
+  },
+  insertSignal({ userId, type, payload, idempotencyKey }) {
+    const signal = {
+      id: store.nextId++,
+      userId, type, payload,
+      idempotencyKey: idempotencyKey ?? null,
+      createdAt: Date.now()
+    };
+    store.signals.push(signal);
+    save();
+    return signal;
+  },
+  getSignalsByUser(userId, limit) {
+    return store.signals
+      .filter(s => s.userId === userId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, limit);
+  },
+  getRateLimitCount(userId, windowStart) {
+    return store.rateLimits.filter(
+      r => r.userId === userId && r.timestamp >= windowStart
+    ).length;
+  },
+  addRateLimitEntry(userId) {
+    store.rateLimits.push({ userId, timestamp: Date.now() });
+    const cutoff = Date.now() - 60000;
+    store.rateLimits = store.rateLimits.filter(r => r.timestamp >= cutoff);
+    save();
   }
-}
+};
 
-export function insertSignal(userId, type, payload, idemKey, nowMs) {
-  maybeFail();
-  const stmt = db.prepare(
-    'INSERT INTO signals (user_id, type, payload, idempotency_key, created_at) VALUES (?,?,?,?,?)'
-  );
-  return stmt.run(userId, type, String(payload), idemKey || null, nowMs);
-}
-
-export function getByIdemKey(idemKey) {
-  maybeFail();
-  const stmt = db.prepare(
-    'SELECT id, user_id as userId, type, payload, idempotency_key as idempotencyKey, created_at as createdAt FROM signals WHERE idempotency_key = ?'
-  );
-  return stmt.get(idemKey);
-}
-
-export function listSignals(userId, limit) {
-  maybeFail();
-  const stmt = db.prepare(
-    'SELECT id, user_id as userId, type, payload, idempotency_key as idempotencyKey, created_at as createdAt FROM signals WHERE user_id = ? ORDER BY created_at DESC LIMIT ?'
-  );
-  return stmt.all(userId, limit);
-}
+export default db;

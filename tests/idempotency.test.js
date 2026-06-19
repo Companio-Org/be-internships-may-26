@@ -5,18 +5,26 @@ import { setTimeout as wait } from 'node:timers/promises';
 import http from 'node:http';
 
 test('idempotency returns same resource for same key', async () => {
-  const proc = spawn('node', ['src/server.js'], { env: { ...process.env, API_KEY: 'k', PORT: '9091' } });
-  await wait(300);
+  const proc = spawn('node', ['src/server.js'], {
+    env: { ...process.env, API_KEY: 'k', PORT: '9091' },
+    cwd: process.cwd(),
+    stdio: 'pipe'
+  });
 
-  const base = 'http://localhost:9091';
-  const idem = 'same-key';
+  proc.stderr.on('data', d => console.error('SERVER ERR:', d.toString()));
+  proc.stdout.on('data', d => console.log('SERVER OUT:', d.toString()));
+
+  await wait(800);
+
+  const base = 'http://127.0.0.1:9091';
+  const idem = 'same-key-' + Date.now();
 
   const a = await postJson(`${base}/v1/signals`, {
-    headers: { 'x-api-key': 'k', 'Idempotency-Key': idem },
+    headers: { 'x-api-key': 'k', 'idempotency-key': idem },
     body: { userId: 'u1', type: 'note', payload: 'x' }
   });
   const b = await postJson(`${base}/v1/signals`, {
-    headers: { 'x-api-key': 'k', 'Idempotency-Key': idem },
+    headers: { 'x-api-key': 'k', 'idempotency-key': idem },
     body: { userId: 'u1', type: 'note', payload: 'x' }
   });
 
@@ -25,14 +33,19 @@ test('idempotency returns same resource for same key', async () => {
   proc.kill();
 });
 
-async function postJson(url, { headers, body }){
+async function postJson(url, { headers, body }) {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body);
-    const req = http.request(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers } }, (res) => {
-      let chunks=''; res.on('data', d => chunks+=d);
-      res.on('end', () => resolve(JSON.parse(chunks||'{}')));
+    const req = http.request(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers }
+    }, (res) => {
+      let chunks = '';
+      res.on('data', d => chunks += d);
+      res.on('end', () => resolve(JSON.parse(chunks || '{}')));
     });
     req.on('error', reject);
-    req.write(data); req.end();
+    req.write(data);
+    req.end();
   });
 }
