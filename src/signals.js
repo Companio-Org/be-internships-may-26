@@ -3,6 +3,26 @@ import { checkAndConsume } from './rateLimit.js';
 
 function nowMs(){ return Date.now(); }
 
+async function retry(fn, retries = 3) {
+  for (let i = 0; i < retries; i++) {
+    try {
+      return fn();
+    } catch (err) {
+      if (i === retries - 1) throw err;
+      const delay = Math.pow(2, i) * 50 + Math.random() * 50;
+      await new Promise(res => setTimeout(res, delay));
+    }
+  }
+}
+
+export async function postSignal(req, reply) {
+  const idem = req.headers['idempotency-key'] || null;
+  const { userId, type, payload } = req.body || {};
+
+  if (!userId || !type || typeof payload === 'undefined') {
+    return reply.code(400).send({ error: 'invalid_body' });
+  }
+
 export async function postSignal(req, reply) {
   const idem = req.headers['idempotency-key'] || null;
   const { userId, type, payload } = req.body || {};
