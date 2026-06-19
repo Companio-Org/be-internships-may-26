@@ -5,10 +5,7 @@ function nowMs(){ return Date.now(); }
 
 export async function postSignal(req, reply) {
   const idem = req.headers['idempotency-key'] || null;
-  const { userId, type, payload } = req.body || {};
-  if (!userId || !type || typeof payload === 'undefined') {
-    return reply.code(400).send({ error: 'invalid_body' });
-  }
+  const { userId, type, payload } = req.body;
 
   const { ok, remaining, resetMs } = checkAndConsume(userId, nowMs());
   if (!ok) return reply.code(429).send({ error: 'rate_limited', remaining, resetMs });
@@ -29,8 +26,7 @@ export async function postSignal(req, reply) {
 }
 
 export async function getSignals(req, reply) {
-  const { userId, limit = 20 } = req.query || {};
-  if (!userId) return reply.code(400).send({ error: 'missing_userId' });
+  const { userId, limit = 20 } = req.query;
   const lim = Math.min(Number(limit) || 20, 100);
   try {
     const rows = listSignals(userId, lim);

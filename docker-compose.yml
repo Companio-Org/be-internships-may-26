@@ -1,0 +1,14 @@
+version: '3.8'
+
+services:
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - API_KEY=change-me
+    volumes:
+      - ./data:/app/data
+    # Ensures that when the container is stopped, SIGTERM is sent and node shuts down gracefully
+    stop_signal: SIGINT
