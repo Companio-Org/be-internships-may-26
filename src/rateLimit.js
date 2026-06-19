@@ -3,16 +3,23 @@ const WINDOW_MS = 60_000;
 const buckets = new Map();
 
 export function checkAndConsume(userId, nowMs = Date.now()) {
+  let reqs = buckets.get(userId) || [];
+  
   const wStart = nowMs - WINDOW_MS;
-  const ent = buckets.get(userId) || { ts: nowMs, cnt: 0 };
-  if (ent.ts < wStart) {
-    ent.ts = nowMs;
-    ent.cnt = 0;
+  reqs = reqs.filter(ts => ts > wStart);
+  
+  let ok = false;
+  let remaining = 0;
+  
+  if (reqs.length < RATE) {
+    ok = true;
+    reqs.push(nowMs);
+    remaining = RATE - reqs.length;
   }
-  ent.cnt += 1;
-  buckets.set(userId, ent);
-  const ok = ent.cnt <= RATE;
-  const resetMs = ent.ts + WINDOW_MS;
-  const remaining = Math.max(RATE - ent.cnt, 0);
+  
+  buckets.set(userId, reqs);
+  
+  const resetMs = reqs.length > 0 ? reqs[0] + WINDOW_MS : nowMs + WINDOW_MS;
+  
   return { ok, remaining, resetMs };
 }
