@@ -29,6 +29,7 @@ Build a minimal production-leaning service that can **handle load**, **rate limi
 ---
 
 ## Extra Production Constrain
+
 ts (must pass)
 
 - **Atomic Idempotency:** Survive concurrent requests and restarts. Avoid check-then-insert races; use a DB-level unique constraint or atomic upsert pattern. Return the same resource for identical `Idempotency-Key`.
@@ -43,17 +44,21 @@ ts (must pass)
 ## Implementation Summary
 
 ### 1. Database Schema & Retry Handler (`src/db.js`)
+
 - **Persistent Rate Limiting**: Added the `rate_limits` table in the SQLite database to store rolling rate limits. This makes rate limiting multi-instance safe.
 - **DB Failures Handling**: Built a helper `executeWithRetry` implementing **exponential backoff with jitter** for retrying transient DB locks (`SQLITE_BUSY` errors). All DB queries have been wrapped in this helper.
 - **Atomic Idempotency**: Handled insert races by catching SQLite `UNIQUE` constraint exceptions on `idempotency_key` and automatically fetching/returning the existing record on conflict.
 
 ### 2. SQLite-Backed Rate Limiter (`src/rateLimit.js`)
+
 - Replaced the in-memory counter with an atomic `INSERT ... ON CONFLICT ... DO UPDATE ... RETURNING` SQLite operation. This guarantees accuracy under parallel/burst calls and works across multiple server instances.
 
 ### 3. API Handlers (`src/signals.js`)
-- **Idempotency Check Priority**: Updated the logic to check the database for the idempotency key *first*. If it already exists, the server returns the cached response immediately, bypassing the rate limiter (so idempotent requests don't exhaust the user's rate limit quota).
+
+- **Idempotency Check Priority**: Updated the logic to check the database for the idempotency key _first_. If it already exists, the server returns the cached response immediately, bypassing the rate limiter (so idempotent requests don't exhaust the user's rate limit quota).
 
 ### 4. Resilient Tests (`tests/`)
+
 - Updated test files with `try-finally` blocks to guarantee the Fastify server processes are killed on test completion or failure, avoiding port EADDRINUSE errors in future runs.
 - Increased server startup wait time to `1500ms` to accommodate slower initialization on Windows.
 
@@ -62,17 +67,19 @@ ts (must pass)
 ## How to Run & Test
 
 ### Installation
+
 ```bash
 npm install
 ```
 
 ### Run Server (Development)
+
 ```bash
 npm run dev
 ```
 
 ### Run Test Suite
+
 ```bash
 npm test
 ```
-
