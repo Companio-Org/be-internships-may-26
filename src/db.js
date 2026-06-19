@@ -6,6 +6,9 @@ const dbPath = process.env.DATABASE_URL || './data/signals.db';
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 const db = new Database(dbPath);
 
+// Enable WAL mode for high-performance concurrent reads and writes
+db.pragma('journal_mode = WAL');
+
 // schema
 db.exec(`
 CREATE TABLE IF NOT EXISTS signals (
@@ -17,6 +20,12 @@ CREATE TABLE IF NOT EXISTS signals (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_user_created ON signals(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  user_id TEXT PRIMARY KEY,
+  window_start INTEGER NOT NULL,
+  count INTEGER NOT NULL
+);
 `);
 
 // failure simulation
@@ -27,6 +36,44 @@ function maybeFail() {
     err.code = 'SQLITE_BUSY';
     throw err;
   }
+}
+
+// Non-blocking retry wrapper with exponential backoff and random jitter.
+// This is asynchronous so that wait cycles yield to the Node event loop.
+export async function runWithRetry(fn, maxRetries = 10, baseDelay = 10) {
+  let attempt = 0;
+  while (true) {
+    try {
+      return fn();
+    } catch (err) {
+      if (err.code === 'SQLITE_BUSY' && attempt < maxRetries) {
+        attempt++;
+        const delay = baseDelay * Math.pow(2, attempt - 1);
+        const jitter = Math.random() * delay;
+        await new Promise((resolve) => setTimeout(resolve, jitter));
+      } else {
+        throw err;
+      }
+    }
+  }
+}
+
+// Atomic rate limiting update inside a SQLite transaction
+export function updateRateLimit(userId, nowMs, windowMs) {
+  maybeFail();
+  return db.transaction(() => {
+    let row = db.prepare('SELECT window_start, count FROM rate_limits WHERE user_id = ?').get(userId);
+    if (!row || nowMs - row.window_start >= windowMs) {
+      row = { window_start: nowMs, count: 1 };
+      db.prepare('INSERT OR REPLACE INTO rate_limits (user_id, window_start, count) VALUES (?, ?, ?)')
+        .run(userId, row.window_start, row.count);
+    } else {
+      row.count += 1;
+      db.prepare('UPDATE rate_limits SET count = ? WHERE user_id = ?')
+        .run(row.count, userId);
+    }
+    return row;
+  })();
 }
 
 export function insertSignal(userId, type, payload, idemKey, nowMs) {
