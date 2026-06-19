@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Database files
+data/signals.db
+
+# Environment variables
+.env
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
