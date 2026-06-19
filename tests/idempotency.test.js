@@ -1,38 +1,79 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { setTimeout as wait } from 'node:timers/promises';
-import http from 'node:http';
+import { getJson, postJson, startServer } from './helpers.js';
 
-test('idempotency returns same resource for same key', async () => {
-  const proc = spawn('node', ['src/server.js'], { env: { ...process.env, API_KEY: 'k', PORT: '9091' } });
-  await wait(300);
-
-  const base = 'http://localhost:9091';
+test('idempotency returns same resource for same key', async (t) => {
+  const { base } = await startServer(t, { RATE_LIMIT_PER_MIN: '20' });
   const idem = 'same-key';
 
   const a = await postJson(`${base}/v1/signals`, {
-    headers: { 'x-api-key': 'k', 'Idempotency-Key': idem },
-    body: { userId: 'u1', type: 'note', payload: 'x' }
+    headers: { 'Idempotency-Key': idem },
+    body: { userId: 'u1', type: 'note', payload: 'x' },
   });
   const b = await postJson(`${base}/v1/signals`, {
-    headers: { 'x-api-key': 'k', 'Idempotency-Key': idem },
-    body: { userId: 'u1', type: 'note', payload: 'x' }
+    headers: { 'Idempotency-Key': idem },
+    body: { userId: 'u1', type: 'note', payload: 'changed' },
   });
 
-  assert.equal(a.id, b.id);
-  assert.equal(a.idempotencyKey, b.idempotencyKey);
-  proc.kill();
+  assert.equal(a.status, 201);
+  assert.equal(b.status, 200);
+  assert.equal(a.body.id, b.body.id);
+  assert.equal(a.body.idempotencyKey, b.body.idempotencyKey);
+  assert.equal(b.body.payload, 'x');
 });
 
-async function postJson(url, { headers, body }){
-  return new Promise((resolve, reject) => {
-    const data = JSON.stringify(body);
-    const req = http.request(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers } }, (res) => {
-      let chunks=''; res.on('data', d => chunks+=d);
-      res.on('end', () => resolve(JSON.parse(chunks||'{}')));
-    });
-    req.on('error', reject);
-    req.write(data); req.end();
+test('parallel duplicate idempotency requests create one signal', async (t) => {
+  const { base } = await startServer(t, { RATE_LIMIT_PER_MIN: '50' });
+  const requests = Array.from({ length: 20 }, (_, index) => postJson(`${base}/v1/signals`, {
+    headers: { 'Idempotency-Key': 'parallel-key' },
+    body: { userId: 'u2', type: 'note', payload: String(index) },
+  }));
+
+  const responses = await Promise.all(requests);
+  const ids = new Set(responses.map((res) => res.body.id));
+  assert.equal(responses.filter((res) => res.status === 201).length, 1);
+  assert.equal(responses.filter((res) => res.status === 200).length, 19);
+  assert.equal(ids.size, 1);
+
+  const listed = await getJson(`${base}/v1/signals?userId=u2&limit=100`);
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.items.length, 1);
+});
+
+test('transient DB failure retries can recover without duplicate writes', async (t) => {
+  const { base } = await startServer(t, {
+    RATE_LIMIT_PER_MIN: '20',
+    DB_FAIL_SEQUENCE: '1,0,1,0',
   });
-}
+
+  const created = await postJson(`${base}/v1/signals`, {
+    headers: { 'Idempotency-Key': 'retry-key' },
+    body: { userId: 'retry-user', type: 'note', payload: 'x' },
+  });
+  const repeated = await postJson(`${base}/v1/signals`, {
+    headers: { 'Idempotency-Key': 'retry-key' },
+    body: { userId: 'retry-user', type: 'note', payload: 'x' },
+  });
+
+  assert.equal(created.status, 201);
+  assert.equal(repeated.status, 200);
+  assert.equal(created.body.id, repeated.body.id);
+
+  const listed = await getJson(`${base}/v1/signals?userId=retry-user&limit=100`);
+  assert.equal(listed.body.items.length, 1);
+});
+
+test('exhausted DB retries return 503', async (t) => {
+  const { base } = await startServer(t, {
+    RATE_LIMIT_PER_MIN: '20',
+    DB_FAIL_RATE: '1',
+  });
+
+  const res = await postJson(`${base}/v1/signals`, {
+    headers: { 'Idempotency-Key': 'fail-key' },
+    body: { userId: 'fail-user', type: 'note', payload: 'x' },
+  });
+
+  assert.equal(res.status, 503);
+  assert.equal(res.body.error, 'db_unavailable');
+});

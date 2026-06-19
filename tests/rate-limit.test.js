@@ -1,36 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { setTimeout as wait } from 'node:timers/promises';
-import http from 'node:http';
+import { postJson, startServer } from './helpers.js';
 
-test('rate limit: allow 5 per minute, 6th is 429', async () => {
-  const proc = spawn('node', ['src/server.js'], { env: { ...process.env, API_KEY: 'k', PORT: '9092', RATE_LIMIT_PER_MIN: '5' } });
-  await wait(300);
+test('rate limit allows configured count and rejects the next request', async (t) => {
+  const { base } = await startServer(t, { RATE_LIMIT_PER_MIN: '5' });
 
-  const base = 'http://localhost:9092';
   const statuses = [];
-  for (let i=0;i<6;i++){
-    const code = await postStatus(`${base}/v1/signals`, {
-      headers: { 'x-api-key': 'k' },
-      body: { userId: 'u1', type: 'note', payload: String(i) }
+  for (let i = 0; i < 6; i += 1) {
+    const res = await postJson(`${base}/v1/signals`, {
+      body: { userId: 'u1', type: 'note', payload: String(i) },
     });
-    statuses.push(code);
+    statuses.push(res.status);
   }
-  const counts = statuses.reduce((acc,c)=> (acc[c]=(acc[c]||0)+1, acc), {});
-  assert.ok(counts[200] >= 5);
-  assert.ok(counts[429] >= 1);
-  proc.kill();
+
+  assert.equal(statuses.filter((status) => status === 201).length, 5);
+  assert.equal(statuses.filter((status) => status === 429).length, 1);
 });
 
-async function postStatus(url, { headers, body }){
-  return new Promise((resolve, reject) => {
-    const data = JSON.stringify(body);
-    const req = http.request(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers } }, (res) => {
-      res.resume();
-      res.on('end', () => resolve(res.statusCode));
-    });
-    req.on('error', reject);
-    req.write(data); req.end();
+test('429 includes Retry-After header', async (t) => {
+  const { base } = await startServer(t, { RATE_LIMIT_PER_MIN: '1' });
+
+  await postJson(`${base}/v1/signals`, {
+    body: { userId: 'retry-after-user', type: 'note', payload: 'first' },
   });
-}
+  const limited = await postJson(`${base}/v1/signals`, {
+    body: { userId: 'retry-after-user', type: 'note', payload: 'second' },
+  });
+
+  assert.equal(limited.status, 429);
+  assert.match(limited.headers['retry-after'], /^[1-9][0-9]*$/);
+});
+
+test('parallel burst cannot exceed the configured rate limit', async (t) => {
+  const { base } = await startServer(t, { RATE_LIMIT_PER_MIN: '5' });
+
+  const requests = Array.from({ length: 20 }, (_, index) => postJson(`${base}/v1/signals`, {
+    body: { userId: 'burst-user', type: 'note', payload: String(index) },
+  }));
+  const responses = await Promise.all(requests);
+  const statuses = responses.map((res) => res.status);
+
+  assert.equal(statuses.filter((status) => status === 201).length, 5);
+  assert.equal(statuses.filter((status) => status === 429).length, 15);
+});

@@ -4,13 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "node src/server.js",
     "dev": "node src/server.js",
     "test": "node --test",
     "bench": "npx autocannon -c 20 -d 10 -p 3 http://localhost:8080/healthz",
     "fmt": "npx prettier -w ."
   },
   "dependencies": {
-    "better-sqlite3": "^9.4.0",
+    "better-sqlite3": "^12.11.1",
     "dotenv": "^16.4.5",
     "fastify": "^4.28.1"
   },
