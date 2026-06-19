@@ -20,7 +20,15 @@ app.get('/healthz', async () => ({ ok: true }));
 app.post('/v1/signals', postSignal);
 app.get('/v1/signals', getSignals);
 
-app.listen({ host: '0.0.0.0', port: PORT }).catch((e) => {
-  app.log.error(e);
-  process.exit(1);
-});
+
+
+const start = async () => {
+  try {
+    await app.listen({ host: '0.0.0.0', port: PORT });
+  } catch (e) {
+    app.log.error(e);
+    process.exit(1);
+  }
+};
+
+start();
