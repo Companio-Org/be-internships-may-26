@@ -24,3 +24,15 @@ app.listen({ host: '0.0.0.0', port: PORT }).catch((e) => {
   app.log.error(e);
   process.exit(1);
 });
+
+// Graceful shutdown handling
+const closeListeners = ['SIGINT', 'SIGTERM'];
+closeListeners.forEach((signal) => {
+  process.on(signal, async () => {
+    app.log.info(`Received ${signal}, shutting down gracefully...`);
+    await app.close();
+    process.exit(0);
+  });
+});
+
+export default app;

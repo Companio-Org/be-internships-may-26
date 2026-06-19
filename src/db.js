@@ -6,6 +6,10 @@ const dbPath = process.env.DATABASE_URL || './data/signals.db';
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 const db = new Database(dbPath);
 
+// Enable WAL mode for significantly better concurrency (readers don't block writers)
+db.pragma('journal_mode = WAL');
+db.pragma('synchronous = NORMAL'); // safe in WAL mode, faster
+
 // schema
 db.exec(`
 CREATE TABLE IF NOT EXISTS signals (
