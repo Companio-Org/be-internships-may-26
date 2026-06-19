@@ -1,19 +1,28 @@
 import { insertSignal, getByIdemKey, listSignals } from './db.js';
 import { checkAndConsume } from './rateLimit.js';
 
-function nowMs(){ return Date.now(); }
+function nowMs() {
+  return Date.now();
+}
 
 // retry with exponential backoff + jitter
 async function retry(fn, retries = 3) {
+  let lastErr;
+
   for (let i = 0; i < retries; i++) {
     try {
-      return fn();
+      return await fn();
     } catch (err) {
-      if (i === retries - 1) throw err;
+      lastErr = err;
+
+      if (i === retries - 1) break;
+
       const delay = Math.pow(2, i) * 50 + Math.random() * 50;
       await new Promise(res => setTimeout(res, delay));
     }
   }
+
+  throw lastErr;
 }
 
 export async function postSignal(req, reply) {
@@ -25,16 +34,27 @@ export async function postSignal(req, reply) {
   }
 
   // rate limit
-  const { ok, remaining, resetMs } = checkAndConsume(userId, nowMs());
+  let rate;
+  try {
+    rate = checkAndConsume(userId, nowMs());
+  } catch (e) {
+    req.log.error({ err: e, ctx: 'rate_limit' });
+    return reply.code(503).send({ error: 'rate_limiter_failed' });
+  }
+
+  const { ok, remaining, resetMs } = rate;
+
   if (!ok) {
     return reply.code(429).send({ error: 'rate_limited', remaining, resetMs });
   }
 
   try {
-    //  idempotency (safe)
+    // idempotency check
     if (idem) {
       const existing = await retry(() => getByIdemKey(idem));
-      if (existing) return existing;
+      if (existing) {
+        return reply.code(200).send(existing);
+      }
     }
 
     const t = nowMs();
@@ -45,22 +65,24 @@ export async function postSignal(req, reply) {
         insertSignal(userId, type, payload, idem, t)
       );
     } catch (err) {
-      // ✅ handle duplicate race condition
+      // handle duplicate race
       if (idem) {
         const existing = await retry(() => getByIdemKey(idem));
-        if (existing) return existing;
+        if (existing) {
+          return reply.code(200).send(existing);
+        }
       }
       throw err;
     }
 
-    return {
+    return reply.code(201).send({
       id: info.lastInsertRowid,
       userId,
       type,
       payload: String(payload),
       idempotencyKey: idem,
       createdAt: t
-    };
+    });
 
   } catch (e) {
     req.log.error({ err: e, ctx: 'postSignal' });
@@ -79,7 +101,7 @@ export async function getSignals(req, reply) {
 
   try {
     const rows = await retry(() => listSignals(userId, lim));
-    return { items: rows };
+    return reply.code(200).send({ items: rows });
   } catch (e) {
     req.log.error({ err: e, ctx: 'getSignals' });
     return reply.code(503).send({ error: 'db_unavailable' });
