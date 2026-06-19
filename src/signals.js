@@ -1,7 +1,34 @@
-import { insertSignal, getByIdemKey, listSignals } from './db.js';
+import {insertSignalAtomic,listSignals} from './db.js';
 import { checkAndConsume } from './rateLimit.js';
 
 function nowMs(){ return Date.now(); }
+
+async function retryDb(fn, attempts = 3) {
+  let lastErr;
+
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return fn();
+    } catch (err) {
+      lastErr = err;
+
+      // Only retry transient DB failures
+      if (err.code !== 'SQLITE_BUSY') {
+        throw err;
+      }
+
+      const delay =
+        Math.pow(2, i) * 100 +
+        Math.floor(Math.random() * 50);
+
+      await new Promise((resolve) =>
+        setTimeout(resolve, delay)
+      );
+    }
+  }
+
+  throw lastErr;
+}
 
 export async function postSignal(req, reply) {
   const idem = req.headers['idempotency-key'] || null;
@@ -12,16 +39,19 @@ export async function postSignal(req, reply) {
 
   const { ok, remaining, resetMs } = checkAndConsume(userId, nowMs());
   if (!ok) return reply.code(429).send({ error: 'rate_limited', remaining, resetMs });
-
-  if (idem) {
-    const existing = getByIdemKey(idem);
-    if (existing) return existing;
-  }
-
   try {
     const t = nowMs();
-    const info = insertSignal(userId, type, payload, idem, t);
-    return { id: info.lastInsertRowid, userId, type, payload: String(payload), idempotencyKey: idem, createdAt: t };
+
+  const result = await retryDb(() =>
+    insertSignalAtomic(
+      userId,
+      type,
+      payload,
+      idem,
+      t
+    )
+  );
+  return result;
   } catch (e) {
     req.log.error({ err: e, ctx: 'insertSignal' });
     return reply.code(503).send({ error: 'db_unavailable' });
@@ -33,7 +63,7 @@ export async function getSignals(req, reply) {
   if (!userId) return reply.code(400).send({ error: 'missing_userId' });
   const lim = Math.min(Number(limit) || 20, 100);
   try {
-    const rows = listSignals(userId, lim);
+    const rows = await retryDb(() => listSignals(userId, lim));
     return { items: rows };
   } catch (e) {
     req.log.error({ err: e, ctx: 'listSignals' });

@@ -52,3 +52,34 @@ export function listSignals(userId, limit) {
   );
   return stmt.all(userId, limit);
 }
+
+export function insertSignalAtomic(userId, type, payload, idemKey, nowMs) {
+  maybeFail();
+
+  const stmt = db.prepare(`
+    INSERT OR IGNORE INTO signals
+    (user_id, type, payload, idempotency_key, created_at)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+
+  const result = stmt.run(
+    userId,
+    type,
+    String(payload),
+    idemKey || null,
+    nowMs
+  );
+
+  if (result.changes === 0 && idemKey) {
+    return getByIdemKey(idemKey);
+  }
+
+  return {
+    id: result.lastInsertRowid,
+    userId,
+    type,
+    payload: String(payload),
+    idempotencyKey: idemKey,
+    createdAt: nowMs
+  };
+}

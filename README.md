@@ -32,3 +32,14 @@ Build a minimal production-leaning service that can **handle load**, **rate limi
 - **Scale Plan (10k RPS):** Fill `SCALE.md` with a clear, concise approach (indexes, pooling, caching, queues, horizontal scale, idempotency store).
 
 > We will run additional **hidden concurrency/multi-instance tests** during evaluation.
+
+
+
+
+
+## Design Decisions
+
+- Atomic idempotency via UNIQUE constraint + INSERT OR IGNORE
+- Retry with exponential backoff and jitter
+- In-memory rate limiting for local execution
+- Redis recommended for multi-instance deployments
