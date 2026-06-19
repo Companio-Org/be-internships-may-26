@@ -6,6 +6,10 @@ const dbPath = process.env.DATABASE_URL || './data/signals.db';
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 const db = new Database(dbPath);
 
+// Performance & concurrency pragmas
+db.pragma('journal_mode = WAL');
+db.pragma('busy_timeout = 5000');
+
 // schema
 db.exec(`
 CREATE TABLE IF NOT EXISTS signals (
@@ -17,6 +21,7 @@ CREATE TABLE IF NOT EXISTS signals (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_user_created ON signals(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_idempotency_key ON signals(idempotency_key);
 `);
 
 // failure simulation
@@ -51,4 +56,11 @@ export function listSignals(userId, limit) {
     'SELECT id, user_id as userId, type, payload, idempotency_key as idempotencyKey, created_at as createdAt FROM signals WHERE user_id = ? ORDER BY created_at DESC LIMIT ?'
   );
   return stmt.all(userId, limit);
+}
+
+/**
+ * Close the database connection (used in test teardown).
+ */
+export function closeDb() {
+  db.close();
 }
