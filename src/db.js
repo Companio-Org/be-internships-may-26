@@ -1,8 +1,10 @@
 import Database from 'better-sqlite3';
 
-const db = new Database(':memory:');
+const db = new Database(process.env.DATABASE_URL || './signals.db');
 
-// Create table with UNIQUE idempotency key
+// WAL mode for concurrency
+db.pragma('journal_mode = WAL');
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS signals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -14,7 +16,11 @@ db.exec(`
   );
 `);
 
-// Simulate DB failures
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_user_created
+  ON signals(userId, createdAt DESC);
+`);
+
 const FAIL_RATE = Number(process.env.DB_FAIL_RATE || 0);
 
 function maybeFail() {
@@ -23,39 +29,46 @@ function maybeFail() {
   }
 }
 
-// Insert signal (atomic via DB constraint)
 export function insertSignal(userId, type, payload, idem, createdAt) {
   maybeFail();
 
   const stmt = db.prepare(`
     INSERT INTO signals (userId, type, payload, idempotencyKey, createdAt)
     VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(idempotencyKey) DO NOTHING
   `);
 
-  return stmt.run(userId, type, String(payload), idem, createdAt);
+  const info = stmt.run(userId, type, String(payload), idem, createdAt);
+
+  if (info.changes > 0) {
+    return info;
+  }
+
+  // fetch existing safely
+  const existing = db.prepare(`
+    SELECT * FROM signals WHERE idempotencyKey = ?
+  `).get(idem);
+
+  return {
+    lastInsertRowid: existing.id
+  };
 }
 
-// Get by idempotency key
 export function getByIdemKey(idem) {
   maybeFail();
 
-  const stmt = db.prepare(`
+  return db.prepare(`
     SELECT * FROM signals WHERE idempotencyKey = ?
-  `);
-
-  return stmt.get(idem);
+  `).get(idem);
 }
 
-// List signals
 export function listSignals(userId, limit) {
   maybeFail();
 
-  const stmt = db.prepare(`
+  return db.prepare(`
     SELECT * FROM signals
     WHERE userId = ?
     ORDER BY createdAt DESC
     LIMIT ?
-  `);
-
-  return stmt.all(userId, limit);
+  `).all(userId, limit);
 }

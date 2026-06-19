@@ -5,19 +5,19 @@ function nowMs() {
   return Date.now();
 }
 
-// retry with exponential backoff + jitter
+// retry with backoff + jitter
 async function retry(fn, retries = 3) {
   let lastErr;
 
   for (let i = 0; i < retries; i++) {
     try {
-      return await fn();
+      return fn();
     } catch (err) {
       lastErr = err;
 
       if (i === retries - 1) break;
 
-      const delay = Math.pow(2, i) * 50 + Math.random() * 50;
+      const delay = (2 ** i) * 50 + Math.random() * 50;
       await new Promise(res => setTimeout(res, delay));
     }
   }
@@ -42,19 +42,15 @@ export async function postSignal(req, reply) {
     return reply.code(503).send({ error: 'rate_limiter_failed' });
   }
 
-  const { ok, remaining, resetMs } = rate;
-
-  if (!ok) {
-    return reply.code(429).send({ error: 'rate_limited', remaining, resetMs });
+  if (!rate.ok) {
+    return reply.code(429).send(rate);
   }
 
   try {
-    // idempotency check
+    // FIRST: try fetch (fast path)
     if (idem) {
       const existing = await retry(() => getByIdemKey(idem));
-      if (existing) {
-        return reply.code(200).send(existing);
-      }
+      if (existing) return reply.code(200).send(existing);
     }
 
     const t = nowMs();
@@ -65,12 +61,10 @@ export async function postSignal(req, reply) {
         insertSignal(userId, type, payload, idem, t)
       );
     } catch (err) {
-      // handle duplicate race
+      // race condition recovery
       if (idem) {
         const existing = await retry(() => getByIdemKey(idem));
-        if (existing) {
-          return reply.code(200).send(existing);
-        }
+        if (existing) return reply.code(200).send(existing);
       }
       throw err;
     }
