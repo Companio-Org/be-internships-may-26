@@ -13,7 +13,7 @@ Build a minimal production-leaning service that can **handle load**, **rate limi
 - `GET /healthz`
 
 ## Your Tasks
-1. **Implement a robust rate limiter** in `src/rateLimit.js`.
+1. **Implement a robust rate li miter** in `src/rateLimit.js`.
 2. **Make idempotency safe across scale** in `src/signals.js`.
 3. **Handle DB failure** gracefully with retry/backoff.
 4. **Think for 10k RPS.** Add a `SCALE.md`.
