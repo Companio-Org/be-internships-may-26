@@ -5,8 +5,8 @@ import path from 'path';
 const dbPath = process.env.DATABASE_URL || './data/signals.db';
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 const db = new Database(dbPath);
+db.pragma('journal_mode = WAL');
 
-// schema
 db.exec(`
 CREATE TABLE IF NOT EXISTS signals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -19,7 +19,6 @@ CREATE TABLE IF NOT EXISTS signals (
 CREATE INDEX IF NOT EXISTS idx_user_created ON signals(user_id, created_at);
 `);
 
-// failure simulation
 function maybeFail() {
   const rate = Number(process.env.DB_FAIL_RATE || 0);
   if (rate > 0 && Math.random() < rate) {
@@ -52,3 +51,23 @@ export function listSignals(userId, limit) {
   );
   return stmt.all(userId, limit);
 }
+
+export async function withRetry(fn, { retries = 4, baseMs = 30 } = {}) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return fn();
+    } catch (e) {
+      lastErr = e;
+      if (e.code === 'SQLITE_CONSTRAINT_UNIQUE' || e.code === 'SQLITE_CONSTRAINT') {
+        throw e;
+      }
+      if (attempt === retries) break;
+      const backoff = baseMs * 2 ** attempt + Math.random() * baseMs;
+      await new Promise((r) => setTimeout(r, backoff));
+    }
+  }
+  throw lastErr;
+}
+
+
