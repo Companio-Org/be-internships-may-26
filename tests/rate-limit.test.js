@@ -1,36 +1,68 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { setTimeout as wait } from 'node:timers/promises';
-import http from 'node:http';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { checkRateLimit, RateLimitError } from '../src/rateLimit.js';
+import app from '../src/server.js';
 
-test('rate limit: allow 5 per minute, 6th is 429', async () => {
-  const proc = spawn('node', ['src/server.js'], { env: { ...process.env, API_KEY: 'k', PORT: '9092', RATE_LIMIT_PER_MIN: '5' } });
-  await wait(300);
-
-  const base = 'http://localhost:9092';
-  const statuses = [];
-  for (let i=0;i<6;i++){
-    const code = await postStatus(`${base}/v1/signals`, {
-      headers: { 'x-api-key': 'k' },
-      body: { userId: 'u1', type: 'note', payload: String(i) }
-    });
-    statuses.push(code);
-  }
-  const counts = statuses.reduce((acc,c)=> (acc[c]=(acc[c]||0)+1, acc), {});
-  assert.ok(counts[200] >= 5);
-  assert.ok(counts[429] >= 1);
-  proc.kill();
+beforeAll(async () => {
+  await app.ready();
 });
 
-async function postStatus(url, { headers, body }){
-  return new Promise((resolve, reject) => {
-    const data = JSON.stringify(body);
-    const req = http.request(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers } }, (res) => {
-      res.resume();
-      res.on('end', () => resolve(res.statusCode));
-    });
-    req.on('error', reject);
-    req.write(data); req.end();
+afterAll(async () => {
+  await app.close();
+});
+
+describe('rate limit', () => {
+  it('allows up to the limit sequentially', () => {
+    const userId = 'user-seq-' + Date.now();
+    for (let i = 0; i < 5; i++) {
+      expect(() => checkRateLimit(userId)).not.toThrow();
+    }
   });
-}
+
+  it('blocks on the 6th request', () => {
+    const userId = 'user-block-' + Date.now();
+    for (let i = 0; i < 5; i++) checkRateLimit(userId);
+    expect(() => checkRateLimit(userId)).toThrow(RateLimitError);
+  });
+
+  it('retryAfter is a positive integer', () => {
+    const userId = 'user-retry-' + Date.now();
+    for (let i = 0; i < 5; i++) checkRateLimit(userId);
+    try {
+      checkRateLimit(userId);
+    } catch (err) {
+      expect(err).toBeInstanceOf(RateLimitError);
+      expect(err.retryAfter).toBeGreaterThan(0);
+      expect(Number.isInteger(err.retryAfter)).toBe(true);
+    }
+  });
+
+  it('resets after window expires', () => {
+    const userId = 'user-reset-' + Date.now();
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    for (let i = 0; i < 5; i++) checkRateLimit(userId);
+    expect(() => checkRateLimit(userId)).toThrow(RateLimitError);
+    Date.now.mockReturnValue(now + 61000);
+    expect(() => checkRateLimit(userId)).not.toThrow();
+    vi.restoreAllMocks();
+  });
+
+  it('concurrent burst — exactly LIMIT requests pass', async () => {
+    const userId = 'burst-user-' + Date.now();
+    const total = 10;
+    const results = await Promise.allSettled(
+      Array.from({ length: total }, () =>
+        app.inject({
+          method: 'POST',
+          url: '/v1/signals',
+          headers: { 'x-api-key': 'test-key-1' },
+          payload: { userId, type: 'burst', payload: {} },
+        })
+      )
+    );
+    const passed = results.filter(r => r.value?.statusCode === 201).length;
+    const blocked = results.filter(r => r.value?.statusCode === 429).length;
+    expect(passed).toBe(5);
+    expect(blocked).toBe(5);
+  });
+});

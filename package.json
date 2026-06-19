@@ -1,21 +1,20 @@
 {
-  "name": "signals-challenge-node",
-  "version": "0.1.0",
-  "private": true,
+  "name": "be-internships-may-26",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node src/server.js",
-    "test": "node --test",
-    "bench": "npx autocannon -c 20 -d 10 -p 3 http://localhost:8080/healthz",
-    "fmt": "npx prettier -w ."
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
-    "better-sqlite3": "^9.4.0",
+    "better-sqlite3": "^12.11.1",
     "dotenv": "^16.4.5",
-    "fastify": "^4.28.1"
+    "fastify": "^4.28.0",
+    "uuid": "^9.0.0"
   },
   "devDependencies": {
-    "prettier": "^3.3.3",
-    "autocannon": "^7.14.0"
+    "vitest": "^1.6.0"
   }
 }
