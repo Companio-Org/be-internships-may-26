@@ -18,6 +18,8 @@ test('rate limit: allow 5 per minute, 6th is 429', async () => {
     statuses.push(code);
   }
   const counts = statuses.reduce((acc,c)=> (acc[c]=(acc[c]||0)+1, acc), {});
+  console.log(statuses);
+  console.log(counts);
   assert.ok(counts[200] >= 5);
   assert.ok(counts[429] >= 1);
   proc.kill();
