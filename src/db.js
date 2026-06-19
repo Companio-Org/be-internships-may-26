@@ -1,54 +1,61 @@
 import Database from 'better-sqlite3';
-import fs from 'fs';
-import path from 'path';
 
-const dbPath = process.env.DATABASE_URL || './data/signals.db';
-fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-const db = new Database(dbPath);
+const db = new Database(':memory:');
 
-// schema
+// Create table with UNIQUE idempotency key
 db.exec(`
-CREATE TABLE IF NOT EXISTS signals (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id TEXT NOT NULL,
-  type TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  idempotency_key TEXT UNIQUE,
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_user_created ON signals(user_id, created_at);
+  CREATE TABLE IF NOT EXISTS signals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    userId TEXT NOT NULL,
+    type TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    idempotencyKey TEXT UNIQUE,
+    createdAt INTEGER NOT NULL
+  );
 `);
 
-// failure simulation
+// Simulate DB failures
+const FAIL_RATE = Number(process.env.DB_FAIL_RATE || 0);
+
 function maybeFail() {
-  const rate = Number(process.env.DB_FAIL_RATE || 0);
-  if (rate > 0 && Math.random() < rate) {
-    const err = new Error('simulated_db_failure');
-    err.code = 'SQLITE_BUSY';
-    throw err;
+  if (Math.random() < FAIL_RATE) {
+    throw new Error('simulated_db_failure');
   }
 }
 
-export function insertSignal(userId, type, payload, idemKey, nowMs) {
+// Insert signal (atomic via DB constraint)
+export function insertSignal(userId, type, payload, idem, createdAt) {
   maybeFail();
-  const stmt = db.prepare(
-    'INSERT INTO signals (user_id, type, payload, idempotency_key, created_at) VALUES (?,?,?,?,?)'
-  );
-  return stmt.run(userId, type, String(payload), idemKey || null, nowMs);
+
+  const stmt = db.prepare(`
+    INSERT INTO signals (userId, type, payload, idempotencyKey, createdAt)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+
+  return stmt.run(userId, type, String(payload), idem, createdAt);
 }
 
-export function getByIdemKey(idemKey) {
+// Get by idempotency key
+export function getByIdemKey(idem) {
   maybeFail();
-  const stmt = db.prepare(
-    'SELECT id, user_id as userId, type, payload, idempotency_key as idempotencyKey, created_at as createdAt FROM signals WHERE idempotency_key = ?'
-  );
-  return stmt.get(idemKey);
+
+  const stmt = db.prepare(`
+    SELECT * FROM signals WHERE idempotencyKey = ?
+  `);
+
+  return stmt.get(idem);
 }
 
+// List signals
 export function listSignals(userId, limit) {
   maybeFail();
-  const stmt = db.prepare(
-    'SELECT id, user_id as userId, type, payload, idempotency_key as idempotencyKey, created_at as createdAt FROM signals WHERE user_id = ? ORDER BY created_at DESC LIMIT ?'
-  );
+
+  const stmt = db.prepare(`
+    SELECT * FROM signals
+    WHERE userId = ?
+    ORDER BY createdAt DESC
+    LIMIT ?
+  `);
+
   return stmt.all(userId, limit);
 }
