@@ -31,10 +31,20 @@ function maybeFail() {
 
 export function insertSignal(userId, type, payload, idemKey, nowMs) {
   maybeFail();
-  const stmt = db.prepare(
-    'INSERT INTO signals (user_id, type, payload, idempotency_key, created_at) VALUES (?,?,?,?,?)'
+
+  const stmt = db.prepare(`
+    INSERT INTO signals
+    (user_id, type, payload, idempotency_key, created_at)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+
+  return stmt.run(
+    userId,
+    type,
+    String(payload),
+    idemKey || null,
+    nowMs
   );
-  return stmt.run(userId, type, String(payload), idemKey || null, nowMs);
 }
 
 export function getByIdemKey(idemKey) {
