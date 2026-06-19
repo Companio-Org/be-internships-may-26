@@ -32,3 +32,22 @@ Build a minimal production-leaning service that can **handle load**, **rate limi
 - **Scale Plan (10k RPS):** Fill `SCALE.md` with a clear, concise approach (indexes, pooling, caching, queues, horizontal scale, idempotency store).
 
 > We will run additional **hidden concurrency/multi-instance tests** during evaluation.
+
+---
+
+## Setup
+
+```bash
+npm install
+cp .env.example .env   # set API_KEY
+npm run dev            # http://localhost:8080
+npm test
+```
+
+## What was implemented
+
+- **Rate limit** — fixed 1-minute window per `userId`, stored in SQLite via a transaction so parallel requests and multiple instances (same DB) share one counter.
+- **Idempotency** — unique constraint + `ON CONFLICT DO NOTHING`, fetch existing row on conflict; early read skips rate limit on replays.
+- **DB resilience** — retry with exponential backoff and jitter on transient errors (`SQLITE_BUSY`, simulated failures via `DB_FAIL_RATE`).
+
+See `SCALE.md` for a 10k RPS path (Postgres, Redis, horizontal scale).
