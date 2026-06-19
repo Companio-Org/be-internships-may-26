@@ -1,37 +1,31 @@
 const RATE = Number(process.env.RATE_LIMIT_PER_MIN || 5);
-const WINDOW_MS = 60_000;
 
-// userId -> [timestamps]
-const buckets = new Map();
+// Map<userId, { count, windowStart }>
+const store = new Map();
 
-export function checkAndConsume(userId, nowMs = Date.now()) {
-  let arr = buckets.get(userId);
+export function checkAndConsume(userId, now) {
+  const windowMs = 60 * 1000;
 
-  if (!arr) {
-    arr = [];
-    buckets.set(userId, arr);
-  }
+  let entry = store.get(userId);
 
-  const windowStart = nowMs - WINDOW_MS;
-
-  // remove old timestamps
-  while (arr.length && arr[0] <= windowStart) {
-    arr.shift();
-  }
-
-  if (arr.length >= RATE) {
-    return {
-      ok: false,
-      remaining: 0,
-      resetMs: arr[0] + WINDOW_MS
+  if (!entry || now - entry.windowStart >= windowMs) {
+    entry = {
+      count: 0,
+      windowStart: now
     };
   }
 
-  arr.push(nowMs);
+  // increment safely
+  entry.count += 1;
 
-  return {
-    ok: true,
-    remaining: RATE - arr.length,
-    resetMs: arr[0] ? arr[0] + WINDOW_MS : nowMs + WINDOW_MS
-  };
+  store.set(userId, entry);
+
+  const remaining = Math.max(0, RATE - entry.count);
+  const resetMs = entry.windowStart + windowMs;
+
+  if (entry.count > RATE) {
+    return { ok: false, remaining: 0, resetMs };
+  }
+
+  return { ok: true, remaining, resetMs };
 }
