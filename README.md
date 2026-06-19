@@ -4,13 +4,6 @@ Build a minimal production-leaning service that can **handle load**, **rate limi
 
 ## Setup
 
-### Prerequisites
-- Node.js v18+ (tested with v22.11.0)
-- **Windows**: Visual Studio Build Tools with C++ workload (required for better-sqlite3)
-  - Install via: `npm install --global windows-build-tools` or
-  - Download from: https://visualstudio.microsoft.com/downloads/
-- **Unix/Mac**: Python and build-essential/Xcode Command Line Tools
-
 ### Installation
 ```bash
 npm install
@@ -90,7 +83,7 @@ npm test
 
 ## Deliverables
 - ✅ Working service implementation
-- ✅ Passing tests (requires compilation of better-sqlite3)
+- ✅ Passing tests
 - ✅ Updated README with setup and implementation details
 - ✅ Comprehensive SCALE.md with 10k RPS design
 ---

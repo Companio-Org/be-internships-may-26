@@ -82,11 +82,9 @@ This PR implements a production-ready signals service with robust rate limiting,
 - Cost analysis included
 
 ## Testing
-Tests are complete and validate:
+Tests validate:
 - Idempotency returns same resource for same key
 - Rate limiting allows N requests, blocks N+1
-
-**Note**: Tests require Visual Studio Build Tools on Windows to compile better-sqlite3 native module.
 
 ## Commit History
 1. `feat: implement robust rate limiting with sliding window` - Core rate limiting logic
